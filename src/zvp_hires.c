@@ -26,6 +26,7 @@
  */
 
 #include "zvp_hires.h"
+#include "zvp_opengate.h"
 #include "zvp_i18n.h"
 
 #include <errno.h>
@@ -343,6 +344,31 @@ void zvp_hires_host_set_orig_cb(int (*cb)(void *self, const uint8_t *param),
     s_host_orig_set_param_cb = cb;
     if (out_resume_slot) *out_resume_slot = &zvp_hires_setparam_resume_slot;
     if (out_log_slot) *out_log_slot = &zvp_hires_setparam_log_slot;
+}
+#endif
+
+/* push.w {r4-r11,lr}; sub sp,#0xdc; add r7,sp,#0x10; mov.w r8,#0 (8 byte pertama dipindah ke trampolin) */
+static const uint8_t k_orig_tkhd[12] = {
+    0x2Du, 0xE9u, 0xF0u, 0x4Fu, 0xB7u, 0xB0u, 0x04u, 0xAFu, 0x4Fu, 0xF0u, 0x00u, 0x08u
+};
+
+#if !defined(ZVP_HOST_TEST) && defined(__arm__)
+extern uint32_t zvp_hires_orig_tkhd(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3,
+                                    uint8_t *desc, uint32_t a5, uint32_t a6);
+extern uint32_t zvp_hires_tkhd_resume_slot;
+#else
+static uint32_t zvp_hires_tkhd_resume_slot = 0u;
+static uint32_t (*s_host_orig_tkhd_cb)(uint8_t *desc) = NULL;
+static uint32_t zvp_hires_orig_tkhd(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3,
+                                    uint8_t *desc, uint32_t a5, uint32_t a6)
+{
+    (void)a0; (void)a1; (void)a2; (void)a3; (void)a5; (void)a6;
+    return s_host_orig_tkhd_cb ? s_host_orig_tkhd_cb(desc) : 0u;
+}
+void zvp_hires_host_set_orig_tkhd_cb(uint32_t (*cb)(uint8_t *desc), uint32_t **out_resume_slot)
+{
+    s_host_orig_tkhd_cb = cb;
+    if (out_resume_slot) *out_resume_slot = &zvp_hires_tkhd_resume_slot;
 }
 #endif
 
@@ -814,8 +840,95 @@ int zvp_hires_ensure_writer_hook(zvp_hires_ctx_t *ctx)
     return 0;
 }
 
+#if !defined(ZVP_HOST_TEST)
+__attribute__((visibility("hidden")))
+#endif
+uint32_t zvp_hires_hook_tkhd(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3,
+                             uint8_t *desc, uint32_t a5, uint32_t a6)
+{
+    const uint32_t h_stock = 1080u << 16;
+    zvp_hires_ctx_t *ctx = __atomic_load_n(&s_active_hires_ctx, __ATOMIC_ACQUIRE);
+    /* Hanya track video 1920x1080 versi 0; audio/meta (0x0), 4K dan proxy lewat apa adanya */
+    const bool relabel = ctx && desc && zvp_opengate_og32_active() && desc[0] == 0u &&
+                         !(ctx->ops.is_bypassed && ctx->ops.is_bypassed()) &&
+                         rd_le32(desc + ZVP_HIRES_TKHD_DESC_W_OFF) == (1920u << 16) &&
+                         rd_le32(desc + ZVP_HIRES_TKHD_DESC_H_OFF) == h_stock;
+    if (relabel) {
+        wr_le32(desc + ZVP_HIRES_TKHD_DESC_H_OFF, 1280u << 16);
+    }
+    const uint32_t rc = zvp_hires_orig_tkhd(a0, a1, a2, a3, desc, a5, a6);
+    if (relabel) {
+        wr_le32(desc + ZVP_HIRES_TKHD_DESC_H_OFF, h_stock);
+        if (__atomic_fetch_add(&ctx->dar_hook_rewrites, 1u, __ATOMIC_RELAXED) < 8u) {
+            hires_logf(ctx, "[og32] tkhd 1920x1080 -> 1920x1280 rc=%u", (unsigned)rc);
+        }
+    }
+    return rc;
+}
+
+int zvp_hires_ensure_dar_hook(zvp_hires_ctx_t *ctx)
+{
+    if (!ctx || !ctx->initialized) {
+        return -EINVAL;
+    }
+    __atomic_store_n(&s_active_hires_ctx, ctx, __ATOMIC_RELEASE);
+    if (ctx->dar_hook_installed) {
+        return 0;
+    }
+    if (!ctx->ops.find_module_base || !ctx->ops.read_mem || !ctx->ops.write_mem) {
+        return -ENODEV;
+    }
+    const uintptr_t base = ctx->ops.find_module_base("libmpr.so");
+    if (!base) {
+        return -ENOENT;
+    }
+    const uintptr_t target = base + (uintptr_t)ZVP_HIRES_LIBMPR_TKHD_OFF;
+    uint8_t probe[sizeof(k_orig_tkhd)] = { 0 };
+    if (ctx->ops.read_mem(target, probe, sizeof(probe)) != 0) {
+        return -EIO;
+    }
+    uint8_t br[8];
+    encode_thumb_abs_branch8(br, (uintptr_t)&zvp_hires_hook_tkhd);
+    if (memcmp(probe, k_orig_tkhd, sizeof(probe)) != 0) {
+        hires_logf(ctx, "[og32] tkhd byte tidak cocok, label 3:2 dilewati (%02x%02x%02x%02x)",
+                   probe[0], probe[1], probe[2], probe[3]);
+        return -EFAULT;
+    }
+    /* Slot trampolin harus terisi dan terverifikasi sebelum cabang ditulis */
+    const uint32_t resume = (uint32_t)(target + 8u) | 1u;
+    uint32_t back = 0u;
+    if (ctx->ops.write_mem((uintptr_t)&zvp_hires_tkhd_resume_slot, &resume, sizeof(resume)) != 0 ||
+        ctx->ops.read_mem((uintptr_t)&zvp_hires_tkhd_resume_slot, &back, sizeof(back)) != 0 ||
+        back != resume) {
+        return -EIO;
+    }
+    uint8_t verify[8] = { 0 };
+    if (ctx->ops.write_mem(target, br, sizeof(br)) != 0 ||
+        ctx->ops.read_mem(target, verify, sizeof(verify)) != 0 ||
+        memcmp(verify, br, sizeof(br)) != 0) {
+        (void)ctx->ops.write_mem(target, k_orig_tkhd, sizeof(br));
+        hires_logf(ctx, "[og32] tkhd hook gagal ditulis, dikembalikan");
+        return -EFAULT;
+    }
+    ctx->dar_hook_addr = target;
+    ctx->dar_hook_installed = true;
+    hires_logf(ctx, "[og32] tkhd hook terpasang (base=0x%lx)", (unsigned long)base);
+    return 0;
+}
+
+void zvp_hires_uninstall_dar_hook(zvp_hires_ctx_t *ctx)
+{
+    if (!ctx || !ctx->dar_hook_installed) {
+        return;
+    }
+    if (ctx->ops.write_mem(ctx->dar_hook_addr, k_orig_tkhd, 8u) == 0) {
+        ctx->dar_hook_installed = false;
+    }
+}
+
 void zvp_hires_uninstall_writer_hook(zvp_hires_ctx_t *ctx)
 {
+    zvp_hires_uninstall_dar_hook(ctx);
     if (!ctx || !__atomic_load_n(&ctx->writer_hook_installed, __ATOMIC_ACQUIRE)) {
         return;
     }

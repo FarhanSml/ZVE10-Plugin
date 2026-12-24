@@ -31,4 +31,25 @@ zvp_hires_setparam_resume_slot:
 zvp_hires_setparam_log_slot:
     .word   0
 
+/* Trampolin tkhd libmpr.so+0x85D39C: 8 byte asli lalu lanjut di +8 */
+.syntax unified
+.text
+.thumb
+.balign 4
+.global zvp_hires_orig_tkhd
+.hidden zvp_hires_orig_tkhd
+.type zvp_hires_orig_tkhd, %function
+.thumb_func
+zvp_hires_orig_tkhd:
+    push.w  {r4, r5, r6, r7, r8, r9, r10, r11, lr}
+    sub     sp, #0xdc
+    add     r7, sp, #0x10
+    ldr.w   pc, [pc, #0]            @ instruksi ini rata 4 byte, literal tepat di +4
+.balign 4
+.global zvp_hires_tkhd_resume_slot
+.hidden zvp_hires_tkhd_resume_slot
+zvp_hires_tkhd_resume_slot:
+    .word   0
+.size zvp_hires_orig_tkhd, . - zvp_hires_orig_tkhd
+
 .section .note.GNU-stack,"",%progbits

@@ -295,6 +295,13 @@ void zvp_opengate_init(zvp_opengate_ctx_t *ctx, const zvp_opengate_platform_ops_
              ZVP_TR("Mode 10 合并采样已就绪 (默认关闭)", "Mode 10 Binning Ready (OFF)", "Gộp 3x3 sẵn sàng (tắt)", "Mode 10 ビニング待機 (既定オフ)", "Mode 10 Binning พร้อม (ปิด)"));
 }
 
+static volatile bool s_og32_active;
+
+bool zvp_opengate_og32_active(void)
+{
+    return __atomic_load_n(&s_og32_active, __ATOMIC_ACQUIRE);
+}
+
 int zvp_opengate_set_mode(zvp_opengate_ctx_t *ctx, zvp_opengate_mode_t mode)
 {
     if (!ctx || !ctx->initialized || !opengate_is_valid_mode(mode)) {
@@ -375,6 +382,7 @@ int zvp_opengate_set_mode(zvp_opengate_ctx_t *ctx, zvp_opengate_mode_t mode)
     }
 
     ctx->mode = mode;
+    __atomic_store_n(&s_og32_active, mode == ZVP_OPENGATE_MODE_OG32_24P, __ATOMIC_RELEASE);
     ctx->last_err = ZVP_OPENGATE_ERR_NONE;
     ctx->last_err_site = -1;
     ctx->last_written = written;
