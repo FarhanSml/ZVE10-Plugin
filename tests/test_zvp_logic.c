@@ -4611,14 +4611,16 @@ static void test_opengate_32_modes_and_guards(void)
 {
     uint32_t cnt = 0u;
     const zvp_opengate_site_t *sites = zvp_opengate_get_sites(&cnt);
-    assert(sites != NULL && cnt == ZVP_OPENGATE_SITE_COUNT && cnt == 37u);
+    assert(sites != NULL && cnt == ZVP_OPENGATE_SITE_COUNT && cnt == 42u);
     for (uint32_t i = 0u; i < cnt; i++) {
         assert(sites[i].pa >= ZVP_OPENGATE_AVCAM_PA_BASE);
         assert(sites[i].len == 2u || sites[i].len == 4u);
         assert((sites[i].pa & (sites[i].len - 1u)) == 0u);
         assert((sites[i].pa >> 12) == ((sites[i].pa + sites[i].len - 1u) >> 12));
         assert(memcmp(sites[i].stock, sites[i].patched, sites[i].len) != 0);
-        assert(sites[i].group == ZVP_OPENGATE_GRP_MODE10 ||
+        assert(sites[i].group == ZVP_OPENGATE_GRP_EXL ||
+               sites[i].group == ZVP_OPENGATE_GRP_M10_ASPECT ||
+               sites[i].group == ZVP_OPENGATE_GRP_MODE10 ||
                sites[i].group == ZVP_OPENGATE_GRP_TIMING24P ||
                sites[i].group == ZVP_OPENGATE_GRP_UNCROP);
     }
@@ -4664,12 +4666,12 @@ static void test_opengate_32_modes_and_guards(void)
     assert(ctx.last_err_site == 2);
     assert(g_mock_og.write_calls == 0u);
 
-    /* 4. 开启 合并采样 24p：写入 Mode10(13) + Timing24p(4) + Uncrop(20) = 37 处 */
+    /* 4. 开启 合并采样 24p：写入 Mode10(13) + Timing24p(4) + Uncrop(20) + Exl(4) + Aspect(1) = 42 处 */
     mock_og_reset();
     assert(zvp_opengate_set_mode(&ctx, ZVP_OPENGATE_MODE_BINNING_24P) == 0);
     assert(zvp_opengate_is_enabled(&ctx));
     assert(ctx.mode == ZVP_OPENGATE_MODE_BINNING_24P);
-    assert(ctx.last_written == 37u);
+    assert(ctx.last_written == 42u);
     for (uint32_t i = 0u; i < cnt; i++) {
         assert(memcmp(g_mock_og.site_buf[i], sites[i].patched, sites[i].len) == 0);
     }
@@ -4679,7 +4681,9 @@ static void test_opengate_32_modes_and_guards(void)
     assert(ctx.mode == ZVP_OPENGATE_MODE_BINNING_30P);
     assert(ctx.last_written == 4u);
     for (uint32_t i = 0u; i < cnt; i++) {
-        bool active = (sites[i].group == ZVP_OPENGATE_GRP_MODE10 ||
+        bool active = (sites[i].group == ZVP_OPENGATE_GRP_EXL ||
+                       sites[i].group == ZVP_OPENGATE_GRP_M10_ASPECT ||
+                       sites[i].group == ZVP_OPENGATE_GRP_MODE10 ||
                        sites[i].group == ZVP_OPENGATE_GRP_UNCROP);
         const uint8_t *exp = active ? sites[i].patched : sites[i].stock;
         assert(memcmp(g_mock_og.site_buf[i], exp, sites[i].len) == 0);
@@ -4696,24 +4700,24 @@ static void test_opengate_32_modes_and_guards(void)
         assert(memcmp(g_mock_og.site_buf[i], exp, sites[i].len) == 0);
     }
 
-    /* 7. shutdown 完整还原全部 37 个位点回原厂，且写失败时返回负值并可重试还原 */
+    /* 7. shutdown 完整还原全部 42 个位点回原厂，且写失败时返回负值并可重试还原 */
     g_mock_og.fail_write_site = -1;
     assert(zvp_opengate_shutdown(&ctx) == 0);
     assert(!zvp_opengate_is_enabled(&ctx));
     assert(ctx.last_err == ZVP_OPENGATE_ERR_NONE);
-    assert(ctx.last_written == 33u);
+    assert(ctx.last_written == 38u);
     for (uint32_t i = 0u; i < cnt; i++) {
         assert(memcmp(g_mock_og.site_buf[i], sites[i].stock, sites[i].len) == 0);
     }
 
     assert(zvp_opengate_set_mode(&ctx, ZVP_OPENGATE_MODE_BINNING_24P) == 0);
-    assert(ctx.last_written == 37u);
+    assert(ctx.last_written == 42u);
     g_mock_og.fail_write_site = 1;
     assert(zvp_opengate_shutdown(&ctx) < 0);
     assert(ctx.last_err == ZVP_OPENGATE_ERR_WRITE_ROLLED);
     g_mock_og.fail_write_site = -1;
     assert(zvp_opengate_shutdown(&ctx) == 0);
-    assert(ctx.last_written == 37u);
+    assert(ctx.last_written == 42u);
 }
 #endif /* ZVP_FEAT_HIRES */
 
