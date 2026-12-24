@@ -4690,10 +4690,10 @@ static void test_opengate_32_modes_and_guards(void)
     }
 
     /* 6. 写失败精确回滚至前一个有效状态 (合并采样 25/30p) */
-    g_mock_og.fail_write_site = 14; /* 位于 Group C (TIMING24P: 13..16) */
+    g_mock_og.fail_write_site = 18; /* 位于 Group C (TIMING24P: 17..20) */
     assert(zvp_opengate_set_mode(&ctx, ZVP_OPENGATE_MODE_BINNING_24P) < 0);
     assert(ctx.last_err == ZVP_OPENGATE_ERR_WRITE_ROLLED);
-    assert(ctx.last_err_site == 14);
+    assert(ctx.last_err_site == 18);
     assert(ctx.mode == ZVP_OPENGATE_MODE_BINNING_30P);
     for (uint32_t i = 0u; i < cnt; i++) {
         const uint8_t *exp = (sites[i].group == ZVP_OPENGATE_GRP_TIMING24P) ? sites[i].stock : sites[i].patched;
