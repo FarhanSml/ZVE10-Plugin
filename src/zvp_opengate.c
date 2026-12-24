@@ -45,6 +45,12 @@
  *   - [17..36] Group D (CamCore 0x44 前段水平解裁切 @ PA 0x03E66D10): 仅放开前段宽度 1600->1996 (保持垂直高度<=1192与后段原厂兼容)
  */
 static const zvp_opengate_site_t k_opengate_sites[ZVP_OPENGATE_SITE_COUNT] = {
+    /* Group A: ExlHelper, ldr rX,[rY,#0x70] -> movs rX,#0 (3:2). Dipulihkan dari commit 9dc813d */
+    { 0x0377BC66u, 2u, ZVP_OPENGATE_GRP_EXL, { 0x05u, 0x6Fu }, { 0x00u, 0x25u } },
+    { 0x03D1CEE8u, 2u, ZVP_OPENGATE_GRP_EXL, { 0x19u, 0x6Fu }, { 0x00u, 0x21u } },
+    { 0x03D1CD94u, 2u, ZVP_OPENGATE_GRP_EXL, { 0x19u, 0x6Fu }, { 0x00u, 0x21u } },
+    { 0x03D1DA14u, 2u, ZVP_OPENGATE_GRP_EXL, { 0x19u, 0x6Fu }, { 0x00u, 0x21u } },
+
     /* 0..4: SEL24 (0x639283A8) — HD 0x07 & 4K 0x1F -> 0x44 (Mode 10) */
     { 0x03928448u, 2u, ZVP_OPENGATE_GRP_MODE10, { 0x07u, 0x20u }, { 0x44u, 0x20u } },
     { 0x0392846Au, 2u, ZVP_OPENGATE_GRP_MODE10, { 0x1Fu, 0x20u }, { 0x44u, 0x20u } },
@@ -103,6 +109,10 @@ static const zvp_opengate_site_t k_opengate_sites[ZVP_OPENGATE_SITE_COUNT] = {
     OG_UNCROP_U16(0x9Cu, 1616u, 2008u),
     OG_UNCROP_U16(0xA0u,   14u,   12u),
     OG_UNCROP_U16(0xA4u, 1600u, 1996u),
+
+    /* Group E: CamCore 0x44 +0x2F0 output_aspect 1 (16:9) -> 0 (3:2) */
+    { OG_CAMCORE_0X44_PA_BASE + 0x2F0u, 4u, ZVP_OPENGATE_GRP_M10_ASPECT,
+      { 0x01u, 0x00u, 0x00u, 0x00u }, { 0x00u, 0x00u, 0x00u, 0x00u } },
 };
 
 static uint32_t read_le32(const uint8_t *p)
@@ -121,11 +131,15 @@ static bool opengate_group_active(zvp_opengate_group_t grp, zvp_opengate_mode_t 
 {
     switch (mode) {
     case ZVP_OPENGATE_MODE_BINNING_24P:
-        return grp == ZVP_OPENGATE_GRP_MODE10 ||
+        return grp == ZVP_OPENGATE_GRP_EXL ||
+               grp == ZVP_OPENGATE_GRP_M10_ASPECT ||
+               grp == ZVP_OPENGATE_GRP_MODE10 ||
                grp == ZVP_OPENGATE_GRP_TIMING24P ||
                grp == ZVP_OPENGATE_GRP_UNCROP;
     case ZVP_OPENGATE_MODE_BINNING_30P:
-        return grp == ZVP_OPENGATE_GRP_MODE10 ||
+        return grp == ZVP_OPENGATE_GRP_EXL ||
+               grp == ZVP_OPENGATE_GRP_M10_ASPECT ||
+               grp == ZVP_OPENGATE_GRP_MODE10 ||
                grp == ZVP_OPENGATE_GRP_UNCROP;
     case ZVP_OPENGATE_MODE_OFF:
     default:
@@ -323,11 +337,11 @@ int zvp_opengate_set_mode(zvp_opengate_ctx_t *ctx, zvp_opengate_mode_t mode)
 
     if (mode == ZVP_OPENGATE_MODE_BINNING_24P) {
         snprintf(ctx->status_msg, sizeof(ctx->status_msg),
-                 ZVP_TR("合并采样 24p (16:9 3x3) 已启用 (改写 %u 位点)", "Binning 24p 16:9 ON (%u sites)", "Bật gộp 3x3 24p (%u vị trí)", "ビニング 24p (16:9 3x3) 有効 (%u箇所)", "เปิด Binning 24p 16:9 (%u จุด)"),
+                 ZVP_TR("合并采样 24p (3:2 3x3) 已启用 (改写 %u 位点)", "Binning 24p 3:2 ON (%u sites)", "Bật gộp 3x3 24p (%u vị trí)", "ビニング 24p (3:2 3x3) 有効 (%u箇所)", "เปิด Binning 24p 3:2 (%u จุด)"),
                  (unsigned)written);
     } else if (mode == ZVP_OPENGATE_MODE_BINNING_30P) {
         snprintf(ctx->status_msg, sizeof(ctx->status_msg),
-                 ZVP_TR("合并采样 25/30p (16:9 3x3) 已启用 (改写 %u 位点)", "Binning 25/30p 16:9 ON (%u sites)", "Bật gộp 3x3 25/30p (%u vị trí)", "ビニング 25/30p (16:9 3x3) 有効 (%u箇所)", "เปิด Binning 25/30p 16:9 (%u จุด)"),
+                 ZVP_TR("合并采样 25/30p (3:2 3x3) 已启用 (改写 %u 位点)", "Binning 25/30p 3:2 ON (%u sites)", "Bật gộp 3x3 25/30p (%u vị trí)", "ビニング 25/30p (3:2 3x3) 有効 (%u箇所)", "เปิด Binning 25/30p 3:2 (%u จุด)"),
                  (unsigned)written);
     } else {
         snprintf(ctx->status_msg, sizeof(ctx->status_msg),
