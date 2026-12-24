@@ -57,7 +57,7 @@ extern "C" {
 #define ZVP_OPENGATE_ORIL_DATA_VA    0x64560700u /* ZV-E10 2.02/2.03 av-cam.bin */
 #define ZVP_OPENGATE_ORIL_DATA_SZ    0x000D7A20u
 
-#define ZVP_OPENGATE_SITE_COUNT      37u
+#define ZVP_OPENGATE_SITE_COUNT      42u
 #define ZVP_OPENGATE_MAX_SITE_BYTES  4u
 
 typedef enum zvp_opengate_mode {
@@ -69,9 +69,11 @@ typedef enum zvp_opengate_mode {
 } zvp_opengate_mode_t;
 
 typedef enum zvp_opengate_group {
+    ZVP_OPENGATE_GRP_EXL = 0,        /* Group A: ExlHelper output_aspect 3:2 */
     ZVP_OPENGATE_GRP_MODE10 = 1,     /* Group B: SEL24/25/30 -> 0x44 (合并采样启用) */
     ZVP_OPENGATE_GRP_TIMING24P = 2,  /* Group C: Mode 10 V=2425 (合并采样 24p 启用) */
-    ZVP_OPENGATE_GRP_UNCROP = 3      /* Group D: CamCore 0x44 前段水平解裁切 1600->1996 (保持高度<=1192避免S1/防抖重启) */
+    ZVP_OPENGATE_GRP_UNCROP = 3,      /* Group D: CamCore 0x44 前段水平解裁切 1600->1996 (保持高度<=1192避免S1/防抖重启) */
+    ZVP_OPENGATE_GRP_M10_ASPECT = 4  /* Group E: CamCore 0x44 +0x2F0 output_aspect 1->0 */
 } zvp_opengate_group_t;
 
 typedef enum zvp_opengate_err {
