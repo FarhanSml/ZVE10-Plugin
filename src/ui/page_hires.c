@@ -320,11 +320,13 @@ static void trigger_binning_combo_apply(zvp_runtime_t *rt, uint8_t fps,
         zvp_ui_refresh(&rt->ui);
         return;
     }
+    /* Label tampilan 3:2 di MP4; bila gagal, rekaman tetap jalan tanpa label */
+    const int dar_rc = zvp_hires_ensure_dar_hook(&rt->hires);
     ui_sync_camera_movie_spec(rt);
     zvp_runtime_save_prefs();
-    zvp_logf("[og32] select(%s) -> og=%u hires=%u m_sync=%d msg=%s", src ? src : "?",
+    zvp_logf("[og32] select(%s) -> og=%u hires=%u m_sync=%d dar=%d msg=%s", src ? src : "?",
              (unsigned)rt->opengate.mode, (unsigned)rt->hires.mode, (int)rt->movie_sync_rc,
-             rt->opengate.status_msg);
+             dar_rc, rt->opengate.status_msg);
     zvp_ui_refresh(&rt->ui);
 }
 
