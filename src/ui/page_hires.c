@@ -161,7 +161,8 @@ static bool hires_unpack_mode(zvp_hires_mode_t mode,
 static bool hires_binning_active(const zvp_runtime_t *rt)
 {
     return rt && (rt->opengate.mode == ZVP_OPENGATE_MODE_BINNING_24P ||
-                  rt->opengate.mode == ZVP_OPENGATE_MODE_BINNING_30P);
+                  rt->opengate.mode == ZVP_OPENGATE_MODE_BINNING_30P ||
+                  rt->opengate.mode == ZVP_OPENGATE_MODE_OG32_24P);
 }
 
 static zvp_hires_mode_t hires_resolve_mode(uint8_t res, uint8_t depth, uint8_t fmt, uint8_t rate)
@@ -229,7 +230,7 @@ static void sync_picker_from_rt(const zvp_runtime_t *rt)
     bool unpacked = hires_unpack_mode(rt->hires.mode, &r, &d, &f, &rt_i);
     if (hires_binning_active(rt)) {
         s_img.pick_res = 2u;
-        s_img.pick_fps = (rt->opengate.mode == ZVP_OPENGATE_MODE_BINNING_24P) ? 0u : 1u;
+        s_img.pick_fps = (rt->opengate.mode == ZVP_OPENGATE_MODE_BINNING_30P) ? 1u : 0u;
         if (unpacked && r == 2u) {
             s_img.pick_depth = d;
             s_img.pick_fmt = f;
@@ -287,10 +288,24 @@ static void trigger_binning_combo_apply(zvp_runtime_t *rt, uint8_t fps,
                                         zvp_hires_mode_t target_hd, const char *src)
 {
     if (!rt || (uint32_t)target_hd >= ZVP_HIRES_MODE_COUNT) return;
+    /* Versi uji: Binning HD lama (membuat kamera restart, issue #47) diganti open gate 3:2 24p */
+    (void)fps;
     zvp_hires_mode_t prev_hr = rt->hires.mode;
-    zvp_opengate_mode_t og_target = (fps == 0u)
-                                        ? ZVP_OPENGATE_MODE_BINNING_24P
-                                        : ZVP_OPENGATE_MODE_BINNING_30P;
+    const zvp_opengate_mode_t og_target = ZVP_OPENGATE_MODE_OG32_24P;
+#if ZVP_FEAT_ZOOM_LEVER
+    if (rt->opengate.mode != og_target) {
+        zvp_shoot_state_t ss;
+        zvp_bridge_read_shoot_state(&ss);
+        if (!ss.valid || ss.movie_mode || ss.recording) {
+            snprintf(s_img.status_override, sizeof(s_img.status_override), "%s",
+                     "Switch camera to PHOTO mode first, then select Open Gate");
+            zvp_logf("[og32] refused: valid=%d movie=%d rec=%d", ss.valid ? 1 : 0,
+                     ss.movie_mode ? 1 : 0, ss.recording ? 1 : 0);
+            zvp_ui_refresh(&rt->ui);
+            return;
+        }
+    }
+#endif
     int hrc = zvp_hires_set_mode(&rt->hires, target_hd);
     if (hrc != 0) {
         zvp_ui_refresh(&rt->ui);
@@ -298,13 +313,18 @@ static void trigger_binning_combo_apply(zvp_runtime_t *rt, uint8_t fps,
     }
     if (zvp_opengate_set_mode(&rt->opengate, og_target) != 0) {
         (void)zvp_hires_set_mode(&rt->hires, prev_hr);
+        snprintf(s_img.status_override, sizeof(s_img.status_override), "%s", rt->opengate.status_msg);
+        zvp_logf("[og32] FAILED err=%d site=%d rt=%u/%u msg=%s", (int)rt->opengate.last_err,
+                 (int)rt->opengate.last_err_site, (unsigned)rt->opengate.rt_seen[0],
+                 (unsigned)rt->opengate.rt_seen[1], rt->opengate.status_msg);
         zvp_ui_refresh(&rt->ui);
         return;
     }
     ui_sync_camera_movie_spec(rt);
     zvp_runtime_save_prefs();
-    zvp_logf("[binning] select(%s) -> og=%u hires=%u", src ? src : "?",
-             (unsigned)rt->opengate.mode, (unsigned)rt->hires.mode);
+    zvp_logf("[og32] select(%s) -> og=%u hires=%u m_sync=%d msg=%s", src ? src : "?",
+             (unsigned)rt->opengate.mode, (unsigned)rt->hires.mode, (int)rt->movie_sync_rc,
+             rt->opengate.status_msg);
     zvp_ui_refresh(&rt->ui);
 }
 
@@ -326,7 +346,13 @@ static void hires_pick_mode_cat(zvp_runtime_t *rt, uint8_t cat_idx, const char *
         s_img.pick_fmt = 1u;
         s_img.pick_rate = 2u;
     } else {
-        if (s_img.pick_depth == 0u && s_img.pick_fmt == 1u) s_img.pick_fmt = 0u;
+        /* Mulai dari encoder stock (8bit 4:2:0 50M): hires tetap OFF, hanya jalur sensor yang berubah */
+        if (!hires_binning_active(rt)) {
+            s_img.pick_fps = 0u;
+            s_img.pick_depth = 1u;
+            s_img.pick_fmt = 1u;
+            s_img.pick_rate = 0u;
+        }
     }
     zvp_hires_mode_t m = hires_resolve_mode(s_img.pick_res, s_img.pick_depth,
                                             s_img.pick_fmt, s_img.pick_rate);
@@ -344,7 +370,7 @@ static void hires_pick_param(zvp_runtime_t *rt, uint8_t group, uint8_t idx, cons
     if (!rt) return;
     uint8_t res = (s_img.pick_res <= 2u) ? s_img.pick_res : 0u;
     bool sup = false;
-    if (group == 3u) sup = (res == 2u && idx <= 1u);
+    if (group == 3u) sup = (res == 2u && idx == 0u);
     else if (group == 0u) sup = hires_depth_supported(res, idx);
     else if (group == 1u) sup = hires_fmt_supported(res, idx);
     else if (group == 2u) sup = hires_rate_supported(res, idx);
@@ -637,6 +663,13 @@ static void on_hires_badge_clicked(lv_event_t *e)
         s_img.last_hires_mode = rt->hires.mode;
         s_img.last_og_mode = rt->opengate.mode;
         trigger_hires_disable_all(rt, "bento_badge");
+        return;
+    }
+    if (s_img.last_og_mode == ZVP_OPENGATE_MODE_OG32_24P) {
+        /* Jangan nyalakan lagi lewat badge; harus dipilih sadar dari submenu */
+        s_img.last_og_mode = ZVP_OPENGATE_MODE_OFF;
+        s_img.last_hires_mode = ZVP_HIRES_MODE_OFF;
+        zvp_ui_refresh(&rt->ui);
         return;
     }
     if (s_img.last_og_mode == ZVP_OPENGATE_MODE_BINNING_24P ||
@@ -1203,7 +1236,7 @@ static void imaging_build(zvp_ui_t *ui, lv_obj_t *page)
         ZVP_TR("原厂关闭", "Stock OFF", "Tắt gốc", "純正 (切)", "เดิม (ปิด)"),
         ZVP_TR("4.9K -> HD", "4.9K -> HD", "4.9K -> HD", "4.9K -> HD", "4.9K -> HD"),
         ZVP_TR("4.9K -> 4K", "4.9K -> 4K", "4.9K -> 4K", "4.9K -> 4K", "4.9K -> 4K"),
-        ZVP_TR("合并 HD", "Binning HD", "Gộp HD", "ビニング HD", "Binning HD"),
+        "Open Gate 3:2",
     };
     for (int i = 0; i < 4; ++i) {
         lv_obj_t *mb = lv_button_create(s_img.sub_hires);
@@ -1378,11 +1411,11 @@ static void imaging_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
     if (is_off) {
         snprintf(hr_sum, sizeof(hr_sum), "%s", ZVP_TR("原厂 4K / 1080p 直出", "Stock 4K / 1080p", "4K / 1080p gốc", "純正 4K / 1080p 出力", "เดิม 4K / 1080p"));
     } else if (bin_on) {
-        const char *fps_s = (rt->opengate.mode == ZVP_OPENGATE_MODE_BINNING_24P) ? "24p" : "30p";
+        const char *fps_s = (rt->opengate.mode == ZVP_OPENGATE_MODE_BINNING_30P) ? "30p" : "24p";
         uint8_t bd = (hires_on && cur_res == 2u) ? cur_depth : 1u;
         uint8_t bf = (hires_on && cur_res == 2u) ? cur_fmt : 1u;
         uint8_t br = (hires_on && cur_res == 2u) ? cur_rate : 0u;
-        snprintf(hr_sum, sizeof(hr_sum), ZVP_TR("全幅合并 %s · %s %s %s", "Binning %s · %s %s %s", "Gộp %s · %s %s %s", "全幅ビニング %s · %s %s %s", "Binning %s · %s %s %s"),
+        snprintf(hr_sum, sizeof(hr_sum), "Open Gate 3:2 %s · %s %s %s",
                  fps_s, k_d_txt[bd & 1u], k_f_txt[bf & 1u], k_r_txt[br & 3u]);
     } else if (hires_on) {
         snprintf(hr_sum, sizeof(hr_sum), "%s · %s %s %s",
@@ -1585,7 +1618,7 @@ static void imaging_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
         bool matrix_active = !is_off;
         uint8_t res = s_img.pick_res;
         style_matrix_opt(s_img.fps_btns[0], s_img.fps_lbls[0], matrix_active && (res == 2u), matrix_active && (res == 2u) && s_img.pick_fps == 0u);
-        style_matrix_opt(s_img.fps_btns[1], s_img.fps_lbls[1], matrix_active && (res == 2u), matrix_active && (res == 2u) && s_img.pick_fps == 1u);
+        style_matrix_opt(s_img.fps_btns[1], s_img.fps_lbls[1], false, matrix_active && (res == 2u) && s_img.pick_fps == 1u);
 
         style_matrix_opt(s_img.depth_btns[0], s_img.depth_lbls[0], matrix_active && hires_depth_supported(res, 0u), matrix_active && s_img.pick_depth == 0u);
         style_matrix_opt(s_img.depth_btns[1], s_img.depth_lbls[1], matrix_active && hires_depth_supported(res, 1u), matrix_active && s_img.pick_depth == 1u);
@@ -1607,7 +1640,7 @@ static void imaging_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
             if (is_off) {
                 snprintf(st, sizeof(st), "%s",
                          ZVP_TR("当前为原厂默认规格。选择上方 4.9K 超采或全幅合并可解锁高规格选项。",
-                                "Stock movie spec active. Select 4.9K or Binning above to customize.",
+                                "Stock movie spec active. For Open Gate: PHOTO mode first.",
                                 "Đang dùng cấu hình gốc.",
                                 "現在は純正仕様です。上の4.9Kまたはビニングで変更できます。",
                                 "ใช้ค่าเดิมอยู่ เลือก 4.9K หรือ Binning ด้านบน"));
@@ -1673,7 +1706,7 @@ static bool hires_matrix_item_enabled(int row, int col, uint8_t res, bool matrix
 {
     if (row == 0) return true;
     if (!matrix_active) return false;
-    if (row == 1) return (res == 2u) && (col < 2);
+    if (row == 1) return (res == 2u) && (col == 0);
     if (row == 2) return (col < 2) && hires_depth_supported(res, (uint8_t)col);
     if (row == 3) return (col < 2) && hires_fmt_supported(res, (uint8_t)col);
     if (row == 4) return (col < 4) && hires_rate_supported(res, (uint8_t)col);
