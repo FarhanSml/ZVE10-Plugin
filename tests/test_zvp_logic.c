@@ -4778,6 +4778,99 @@ static void test_opengate_32_modes_and_guards(void)
     assert(zvp_opengate_sanitize_mode((uint8_t)ZVP_OPENGATE_MODE_OG32_24P) == ZVP_OPENGATE_MODE_OFF);
     assert(zvp_hires_required_movie_spec(ZVP_HIRES_MODE_OFF, ZVP_OPENGATE_MODE_OG32_24P) == ZVP_MOVIE_SPEC_HD_24P);
 }
+
+/* ---- Label tampilan 3:2 (tkhd) ---- */
+static struct {
+    uint8_t code[12];
+    uint32_t *slot;
+    bool slot_fail;
+    bool bypassed;
+    uint32_t seen_w, seen_h, calls;
+} g_dar;
+
+static uintptr_t dar_base(const char *n) { return strcmp(n, "libmpr.so") == 0 ? (uintptr_t)0x41000000u : 0u; }
+static bool dar_bypassed(void) { return g_dar.bypassed; }
+static int dar_read(uintptr_t a, void *o, size_t n)
+{
+    if (a == (uintptr_t)0x41000000u + ZVP_HIRES_LIBMPR_TKHD_OFF && n <= 12u) { memcpy(o, g_dar.code, n); return 0; }
+    if (a == (uintptr_t)g_dar.slot && n == 4u) { memcpy(o, g_dar.slot, 4u); return 0; }
+    return -1;
+}
+static int dar_write(uintptr_t a, const void *i, size_t n)
+{
+    if (a == (uintptr_t)0x41000000u + ZVP_HIRES_LIBMPR_TKHD_OFF && n == 8u) { memcpy(g_dar.code, i, n); return 0; }
+    if (a == (uintptr_t)g_dar.slot && n == 4u && !g_dar.slot_fail) { memcpy(g_dar.slot, i, 4u); return 0; }
+    return -1;
+}
+static uint32_t dar_orig(uint8_t *d)
+{
+    memcpy(&g_dar.seen_w, d + ZVP_HIRES_TKHD_DESC_W_OFF, 4u);
+    memcpy(&g_dar.seen_h, d + ZVP_HIRES_TKHD_DESC_H_OFF, 4u);
+    g_dar.calls++;
+    return 7u;
+}
+static uint32_t dar_try(uint8_t ver, uint32_t w, uint32_t h)
+{
+    uint8_t d[0x70];
+    memset(d, 0, sizeof(d));
+    d[0] = ver;
+    w <<= 16; h <<= 16;
+    memcpy(d + ZVP_HIRES_TKHD_DESC_W_OFF, &w, 4u);
+    memcpy(d + ZVP_HIRES_TKHD_DESC_H_OFF, &h, 4u);
+    assert(zvp_hires_hook_tkhd(1u, 2u, 3u, 4u, d, 5u, 6u) == 7u);
+    assert(memcmp(d + ZVP_HIRES_TKHD_DESC_H_OFF, &h, 4u) == 0); /* milik kamera dikembalikan */
+    assert(g_dar.seen_w == w);
+    return g_dar.seen_h >> 16;
+}
+
+static void test_og32_display_label(void)
+{
+    static const uint8_t stock[12] = { 0x2Du, 0xE9u, 0xF0u, 0x4Fu, 0xB7u, 0xB0u, 0x04u, 0xAFu, 0x4Fu, 0xF0u, 0x00u, 0x08u };
+    memset(&g_dar, 0, sizeof(g_dar));
+    zvp_hires_host_set_orig_tkhd_cb(dar_orig, &g_dar.slot);
+    memcpy(g_dar.code, stock, 12u);
+    zvp_hires_platform_ops_t ops = { .find_module_base = dar_base, .read_mem = dar_read,
+                                     .write_mem = dar_write, .is_bypassed = dar_bypassed };
+    zvp_hires_ctx_t ctx;
+    zvp_hires_init(&ctx, &ops);
+
+    g_dar.code[9] ^= 1u; /* firmware lain: tidak menulis apa pun */
+    uint8_t before[12];
+    memcpy(before, g_dar.code, 12u);
+    assert(zvp_hires_ensure_dar_hook(&ctx) < 0 && !ctx.dar_hook_installed);
+    assert(memcmp(before, g_dar.code, 12u) == 0);
+    memcpy(g_dar.code, stock, 12u);
+    g_dar.slot_fail = true; /* slot gagal: cabang tidak boleh ditulis */
+    assert(zvp_hires_ensure_dar_hook(&ctx) < 0);
+    assert(memcmp(stock, g_dar.code, 12u) == 0);
+    g_dar.slot_fail = false;
+
+    assert(zvp_hires_ensure_dar_hook(&ctx) == 0 && ctx.dar_hook_installed);
+    assert(zvp_hires_ensure_dar_hook(&ctx) == 0);
+    assert(g_dar.code[0] == 0xDFu && g_dar.code[1] == 0xF8u && g_dar.code[8] == 0x4Fu);
+    assert(*g_dar.slot == (0x41000000u + ZVP_HIRES_LIBMPR_TKHD_OFF + 9u));
+
+    zvp_opengate_platform_ops_t oo = { .phys_read = mock_og_phys_read, .phys_write = mock_og_phys_write };
+    zvp_opengate_ctx_t og;
+    mock_og_reset();
+    zvp_opengate_init(&og, &oo);
+    assert(dar_try(0u, 1920u, 1080u) == 1080u); /* open gate mati */
+    assert(zvp_opengate_set_mode(&og, ZVP_OPENGATE_MODE_OG32_24P) == 0);
+    assert(dar_try(0u, 1920u, 1080u) == 1280u);
+    assert(dar_try(0u, 3840u, 2160u) == 2160u);
+    assert(dar_try(0u, 1280u, 720u) == 720u);
+    assert(dar_try(0u, 0u, 0u) == 0u);
+    assert(dar_try(1u, 1920u, 1080u) == 1080u);
+    g_dar.bypassed = true;
+    assert(dar_try(0u, 1920u, 1080u) == 1080u);
+    g_dar.bypassed = false;
+    assert(zvp_opengate_shutdown(&og) == 0);
+    assert(dar_try(0u, 1920u, 1080u) == 1080u);
+    assert(ctx.dar_hook_rewrites == 1u);
+
+    zvp_hires_uninstall_writer_hook(&ctx); /* juga melepas hook label */
+    assert(!ctx.dar_hook_installed && memcmp(stock, g_dar.code, 12u) == 0);
+}
 #endif /* ZVP_FEAT_HIRES */
 
 #if ZVP_FEAT_LUT
@@ -11334,6 +11427,7 @@ int main(void)
     test_hires_49k_oversample_and_guards();
     test_hires_writer_container_hook();
     test_opengate_32_modes_and_guards();
+    test_og32_display_label();
 #endif
 #if ZVP_FEAT_SAFETY_SHUTTER
     test_safety_shutter_logic();
