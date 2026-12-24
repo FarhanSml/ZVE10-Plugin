@@ -135,6 +135,9 @@ int zvp_opengate_set_mode(zvp_opengate_ctx_t *ctx, zvp_opengate_mode_t mode);
  * @brief 卸载/退出前还原为原厂位点字节。
  * @return 0 成功；负值表示写入恢复失败。
  */
+/* Dibaca dari thread penulis MP4: true hanya selama open gate 3:2 terpasang */
+bool zvp_opengate_og32_active(void);
+
 int zvp_opengate_shutdown(zvp_opengate_ctx_t *ctx);
 
 /**

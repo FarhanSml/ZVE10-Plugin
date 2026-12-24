@@ -67,6 +67,10 @@ extern "C" {
 /* libmpr.so :: XavcMovieWriterFilter::SetParam(self, param) 容器/XML 参数同步钩子 */
 #define ZVP_HIRES_LIBMPR_SETPARAM_OFF     0x006376D8u
 #define ZVP_HIRES_LIBMPR_SETPARAM_LOG_OFF 0x00637948u
+/* libmpr.so penulis payload tkhd (FW 2.03): desc+0x5C lebar, desc+0x60 tinggi, 16.16 */
+#define ZVP_HIRES_LIBMPR_TKHD_OFF         0x0085D39Cu
+#define ZVP_HIRES_TKHD_DESC_W_OFF         0x5Cu
+#define ZVP_HIRES_TKHD_DESC_H_OFF         0x60u
 #define ZVP_HIRES_WRITER_PARAM_SIZE       92u
 #define ZVP_HIRES_WRITER_PARAM_RECMODE_OFF 0x00u
 #define ZVP_HIRES_WRITER_PARAM_W_OFF      0x10u
@@ -135,6 +139,9 @@ typedef struct zvp_hires_ctx {
     volatile uint32_t writer_inflight;
     uint32_t writer_hook_hits;
     uint32_t writer_hook_rewrites;
+    bool     dar_hook_installed;
+    uintptr_t dar_hook_addr;
+    uint32_t dar_hook_rewrites;
     char     status_msg[96];
     zvp_hires_platform_ops_t ops;
 } zvp_hires_ctx_t;
@@ -186,7 +193,17 @@ int zvp_hires_ensure_writer_hook(zvp_hires_ctx_t *ctx);
  */
 void zvp_hires_uninstall_writer_hook(zvp_hires_ctx_t *ctx);
 
+/**
+ * @brief Pasang hook tkhd: saat open gate 3:2 aktif, klip 1920x1080 diberi label tampilan 1920x1280.
+ *        Fail-closed: bila byte libmpr.so tidak persis sama, tidak ada yang ditulis.
+ */
+int zvp_hires_ensure_dar_hook(zvp_hires_ctx_t *ctx);
+void zvp_hires_uninstall_dar_hook(zvp_hires_ctx_t *ctx);
+
 #ifdef ZVP_HOST_TEST
+uint32_t zvp_hires_hook_tkhd(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3,
+                             uint8_t *desc, uint32_t a5, uint32_t a6);
+void zvp_hires_host_set_orig_tkhd_cb(uint32_t (*cb)(uint8_t *desc), uint32_t **out_resume_slot);
 int zvp_hires_hook_set_param(void *self, const uint8_t *param);
 void zvp_hires_host_set_orig_cb(int (*cb)(void *self, const uint8_t *param),
                                 uint32_t **out_resume_slot,
