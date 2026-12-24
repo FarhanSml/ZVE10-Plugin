@@ -58,6 +58,9 @@ extern "C" {
 #define ZVP_OPENGATE_ORIL_DATA_SZ    0x000D7A20u
 
 #define ZVP_OPENGATE_SITE_COUNT      42u
+#define ZVP_OPENGATE_M10_H           619u   /* H Mode 10, dicek sebelum menulis tabel kerja */
+#define ZVP_OPENGATE_M10_V_STOCK     1940u
+#define ZVP_OPENGATE_M10_V_24P       2425u
 #define ZVP_OPENGATE_MAX_SITE_BYTES  4u
 
 typedef enum zvp_opengate_mode {
@@ -65,15 +68,17 @@ typedef enum zvp_opengate_mode {
     /* 保留 1..3 空槽以保持 zvp_prefs.bin 历史枚举值 0 / 4 / 5 布局兼容 */
     ZVP_OPENGATE_MODE_BINNING_24P = 4,  /* 16:9 合并采样 24p (Mode 10 + Uncrop + 16:9 + V=2425) */
     ZVP_OPENGATE_MODE_BINNING_30P = 5,  /* 16:9 合并采样 25/30p (Mode 10 + Uncrop + 16:9) */
+    ZVP_OPENGATE_MODE_OG32_24P = 6,     /* EKSPERIMEN: open gate 3:2 24p, tanpa uncrop. Hanya sesi ini, tidak disimpan */
     ZVP_OPENGATE_MODE_COUNT
 } zvp_opengate_mode_t;
 
 typedef enum zvp_opengate_group {
-    ZVP_OPENGATE_GRP_EXL = 0,        /* Group A: ExlHelper output_aspect 3:2 */
     ZVP_OPENGATE_GRP_MODE10 = 1,     /* Group B: SEL24/25/30 -> 0x44 (合并采样启用) */
     ZVP_OPENGATE_GRP_TIMING24P = 2,  /* Group C: Mode 10 V=2425 (合并采样 24p 启用) */
-    ZVP_OPENGATE_GRP_UNCROP = 3,      /* Group D: CamCore 0x44 前段水平解裁切 1600->1996 (保持高度<=1192避免S1/防抖重启) */
-    ZVP_OPENGATE_GRP_M10_ASPECT = 4  /* Group E: CamCore 0x44 +0x2F0 output_aspect 1->0 */
+    ZVP_OPENGATE_GRP_OG32 = 4,       /* Khusus open gate 3:2: guard S-Ele, bypass crop SyncRCCalc, exit HD 0x19 */
+    ZVP_OPENGATE_GRP_HD24 = 5,       /* Exit HD 24p 0x07 -> 0x44, dipakai binning dan open gate */
+    ZVP_OPENGATE_GRP_RT24P = 6,      /* Tabel kerja .bss Mode 10; boleh kosong (0) bila belum diisi firmware */
+    ZVP_OPENGATE_GRP_UNCROP = 3      /* Group D: CamCore 0x44 前段水平解裁切 1600->1996 (保持高度<=1192避免S1/防抖重启) */
 } zvp_opengate_group_t;
 
 typedef enum zvp_opengate_err {
@@ -105,6 +110,7 @@ typedef struct zvp_opengate_ctx {
     int32_t  last_err_site; /* 出错位点索引 (0..36), 无错为 -1 */
     uint32_t last_written;  /* 最近一次实际发生字节改写的位点数 */
     uint32_t apply_count;
+    uint32_t rt_seen[2];    /* V Mode 10 di tabel kerja sebelum ditulis (diagnosa) */
     char     status_msg[96];
     zvp_opengate_platform_ops_t ops;
 } zvp_opengate_ctx_t;
