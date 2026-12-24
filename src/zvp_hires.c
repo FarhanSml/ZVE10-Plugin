@@ -839,7 +839,8 @@ int zvp_hires_shutdown(zvp_hires_ctx_t *ctx)
 zvp_movie_spec_t zvp_hires_required_movie_spec(uint8_t hires_mode, uint8_t og_mode)
 {
     /* 全幅合并采样帧率优先级最高 (Mode 10 决定 24p vs 25/30p) */
-    if (og_mode == 4u /* ZVP_OPENGATE_MODE_BINNING_24P */) {
+    if (og_mode == 4u /* ZVP_OPENGATE_MODE_BINNING_24P */ ||
+        og_mode == 6u /* ZVP_OPENGATE_MODE_OG32_24P */) {
         return ZVP_MOVIE_SPEC_HD_24P;
     }
     if (og_mode == 5u /* ZVP_OPENGATE_MODE_BINNING_30P */) {

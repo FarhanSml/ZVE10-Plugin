@@ -45,18 +45,26 @@
  *   - [17..36] Group D (CamCore 0x44 前段水平解裁切 @ PA 0x03E66D10): 仅放开前段宽度 1600->1996 (保持垂直高度<=1192与后段原厂兼容)
  */
 static const zvp_opengate_site_t k_opengate_sites[ZVP_OPENGATE_SITE_COUNT] = {
-    /* Group A: ExlHelper, ldr rX,[rY,#0x70] -> movs rX,#0 (3:2). Dipulihkan dari commit 9dc813d */
-    { 0x0377BC66u, 2u, ZVP_OPENGATE_GRP_EXL, { 0x05u, 0x6Fu }, { 0x00u, 0x25u } },
-    { 0x03D1CEE8u, 2u, ZVP_OPENGATE_GRP_EXL, { 0x19u, 0x6Fu }, { 0x00u, 0x21u } },
-    { 0x03D1CD94u, 2u, ZVP_OPENGATE_GRP_EXL, { 0x19u, 0x6Fu }, { 0x00u, 0x21u } },
-    { 0x03D1DA14u, 2u, ZVP_OPENGATE_GRP_EXL, { 0x19u, 0x6Fu }, { 0x00u, 0x21u } },
+    /*
+     * Open gate 3:2 HD, diport dari "Candidate B" a6400 (bionz-x-research E0894/E0895, MIT).
+     * Guard harus indeks 0: ditulis pertama saat ON dan dipulihkan terakhir saat OFF.
+     */
+    /* 0x63925D0C: str r7,[r7] (r7=0, "S-Ele Refresh ng force exception") -> nop */
+    { 0x03925D0Cu, 2u, ZVP_OPENGATE_GRP_OG32, { 0x3Fu, 0x60u }, { 0x00u, 0xBFu } },
+    /* 0x6394E1FA SyncRCCalc: beq -> nop, selalu ambil jalur full-frame tanpa crop 16:9 */
+    { 0x0394E1FAu, 2u, ZVP_OPENGATE_GRP_OG32, { 0x1Eu, 0xD0u }, { 0x00u, 0xBFu } },
+    /* 0x63928446 SEL24: movne r0,#0x19 -> #0x44 */
+    { 0x03928446u, 2u, ZVP_OPENGATE_GRP_OG32, { 0x19u, 0x20u }, { 0x44u, 0x20u } },
+    /* rt_t14[10] (VA 0x6426BC54 + 10*0x78) V1 +0x0C, V2 +0x6C: 1940 -> 2425 */
+    { 0x0426C110u, 4u, ZVP_OPENGATE_GRP_RT24P, { 0x94u, 0x07u, 0u, 0u }, { 0x79u, 0x09u, 0u, 0u } },
+    { 0x0426C170u, 4u, ZVP_OPENGATE_GRP_RT24P, { 0x94u, 0x07u, 0u, 0u }, { 0x79u, 0x09u, 0u, 0u } },
 
     /* 0..4: SEL24 (0x639283A8) — HD 0x07 & 4K 0x1F -> 0x44 (Mode 10) */
-    { 0x03928448u, 2u, ZVP_OPENGATE_GRP_MODE10, { 0x07u, 0x20u }, { 0x44u, 0x20u } },
+    { 0x03928448u, 2u, ZVP_OPENGATE_GRP_HD24, { 0x07u, 0x20u }, { 0x44u, 0x20u } },
     { 0x0392846Au, 2u, ZVP_OPENGATE_GRP_MODE10, { 0x1Fu, 0x20u }, { 0x44u, 0x20u } },
     { 0x0392847Cu, 2u, ZVP_OPENGATE_GRP_MODE10, { 0x1Fu, 0x20u }, { 0x44u, 0x20u } },
     { 0x0392848Cu, 2u, ZVP_OPENGATE_GRP_MODE10, { 0x1Fu, 0x20u }, { 0x44u, 0x20u } },
-    { 0x039284B0u, 2u, ZVP_OPENGATE_GRP_MODE10, { 0x07u, 0x20u }, { 0x44u, 0x20u } },
+    { 0x039284B0u, 2u, ZVP_OPENGATE_GRP_HD24, { 0x07u, 0x20u }, { 0x44u, 0x20u } },
 
     /* 5..9: SEL25 (0x639284CC) — HD 0x05 & 4K PAL 0x89 / NTSC 0x13 -> 0x44 (Mode 10) */
     { 0x03928598u, 2u, ZVP_OPENGATE_GRP_MODE10, { 0x05u, 0x20u }, { 0x44u, 0x20u } },
@@ -109,10 +117,6 @@ static const zvp_opengate_site_t k_opengate_sites[ZVP_OPENGATE_SITE_COUNT] = {
     OG_UNCROP_U16(0x9Cu, 1616u, 2008u),
     OG_UNCROP_U16(0xA0u,   14u,   12u),
     OG_UNCROP_U16(0xA4u, 1600u, 1996u),
-
-    /* Group E: CamCore 0x44 +0x2F0 output_aspect 1 (16:9) -> 0 (3:2) */
-    { OG_CAMCORE_0X44_PA_BASE + 0x2F0u, 4u, ZVP_OPENGATE_GRP_M10_ASPECT,
-      { 0x01u, 0x00u, 0x00u, 0x00u }, { 0x00u, 0x00u, 0x00u, 0x00u } },
 };
 
 static uint32_t read_le32(const uint8_t *p)
@@ -124,22 +128,27 @@ static bool opengate_is_valid_mode(zvp_opengate_mode_t mode)
 {
     return mode == ZVP_OPENGATE_MODE_OFF ||
            mode == ZVP_OPENGATE_MODE_BINNING_24P ||
-           mode == ZVP_OPENGATE_MODE_BINNING_30P;
+           mode == ZVP_OPENGATE_MODE_BINNING_30P ||
+           mode == ZVP_OPENGATE_MODE_OG32_24P;
 }
 
 static bool opengate_group_active(zvp_opengate_group_t grp, zvp_opengate_mode_t mode)
 {
     switch (mode) {
+    case ZVP_OPENGATE_MODE_OG32_24P:
+        /* Sengaja tanpa UNCROP dan tanpa exit 4K */
+        return grp == ZVP_OPENGATE_GRP_OG32 ||
+               grp == ZVP_OPENGATE_GRP_HD24 ||
+               grp == ZVP_OPENGATE_GRP_TIMING24P ||
+               grp == ZVP_OPENGATE_GRP_RT24P;
     case ZVP_OPENGATE_MODE_BINNING_24P:
-        return grp == ZVP_OPENGATE_GRP_EXL ||
-               grp == ZVP_OPENGATE_GRP_M10_ASPECT ||
-               grp == ZVP_OPENGATE_GRP_MODE10 ||
+        return grp == ZVP_OPENGATE_GRP_MODE10 ||
+               grp == ZVP_OPENGATE_GRP_HD24 ||
                grp == ZVP_OPENGATE_GRP_TIMING24P ||
                grp == ZVP_OPENGATE_GRP_UNCROP;
     case ZVP_OPENGATE_MODE_BINNING_30P:
-        return grp == ZVP_OPENGATE_GRP_EXL ||
-               grp == ZVP_OPENGATE_GRP_M10_ASPECT ||
-               grp == ZVP_OPENGATE_GRP_MODE10 ||
+        return grp == ZVP_OPENGATE_GRP_MODE10 ||
+               grp == ZVP_OPENGATE_GRP_HD24 ||
                grp == ZVP_OPENGATE_GRP_UNCROP;
     case ZVP_OPENGATE_MODE_OFF:
     default:
@@ -171,7 +180,25 @@ static bool verify_oril_header(const zvp_opengate_ctx_t *ctx)
             dsz == ZVP_OPENGATE_ORIL_DATA_SZ);
 }
 
-static int preflight_sites(const zvp_opengate_ctx_t *ctx, int32_t *out_bad_idx)
+/* Isi tabel kerja yang boleh disentuh: persis nilai stock atau patched. 0 = belum diisi. */
+static bool rt_value_known(const zvp_opengate_site_t *s, const uint8_t *cur)
+{
+    return memcmp(cur, s->stock, s->len) == 0 || memcmp(cur, s->patched, s->len) == 0;
+}
+
+/* Tabel kerja harus benar-benar baris Mode 10 (H=619), atau seluruhnya kosong. */
+static bool rt_row_ok(const zvp_opengate_ctx_t *ctx, const zvp_opengate_site_t *s, const uint8_t *cur)
+{
+    uint8_t hb[4];
+    if (ctx->ops.phys_read(s->pa - 4u, hb, sizeof(hb)) != 0) {
+        return false;
+    }
+    const uint32_t h = read_le32(hb);
+    const uint32_t v = read_le32(cur);
+    return (h == 0u && v == 0u) || (h == ZVP_OPENGATE_M10_H && rt_value_known(s, cur));
+}
+
+static int preflight_sites(zvp_opengate_ctx_t *ctx, zvp_opengate_mode_t mode, int32_t *out_bad_idx)
 {
     uint8_t buf[ZVP_OPENGATE_MAX_SITE_BYTES];
     for (uint32_t i = 0u; i < ZVP_OPENGATE_SITE_COUNT; i++) {
@@ -187,6 +214,17 @@ static int preflight_sites(const zvp_opengate_ctx_t *ctx, int32_t *out_bad_idx)
                 *out_bad_idx = (int32_t)i;
             }
             return -1;
+        }
+        if (s->group == ZVP_OPENGATE_GRP_RT24P) {
+            ctx->rt_seen[(s->pa == 0x0426C110u) ? 0 : 1] = read_le32(buf);
+            /* Hanya memblokir saat open gate dinyalakan; mode lain tidak menyentuhnya */
+            if (mode == ZVP_OPENGATE_MODE_OG32_24P && !rt_row_ok(ctx, s, buf)) {
+                if (out_bad_idx) {
+                    *out_bad_idx = (int32_t)i;
+                }
+                return -1;
+            }
+            continue;
         }
         if (memcmp(buf, s->stock, s->len) != 0 &&
             memcmp(buf, s->patched, s->len) != 0) {
@@ -278,7 +316,7 @@ int zvp_opengate_set_mode(zvp_opengate_ctx_t *ctx, zvp_opengate_mode_t mode)
     }
 
     int32_t bad_idx = -1;
-    if (preflight_sites(ctx, &bad_idx) != 0) {
+    if (preflight_sites(ctx, mode, &bad_idx) != 0) {
         ctx->last_err = ZVP_OPENGATE_ERR_PREFLIGHT;
         ctx->last_err_site = bad_idx;
         snprintf(ctx->status_msg, sizeof(ctx->status_msg),
@@ -304,13 +342,20 @@ int zvp_opengate_set_mode(zvp_opengate_ctx_t *ctx, zvp_opengate_mode_t mode)
     }
 
     uint32_t written = 0u;
-    for (uint32_t i = 0u; i < ZVP_OPENGATE_SITE_COUNT; i++) {
+    /* OFF berjalan mundur supaya guard (indeks 0) dipulihkan paling akhir */
+    const bool reverse = (mode == ZVP_OPENGATE_MODE_OFF);
+    for (uint32_t n = 0u; n < ZVP_OPENGATE_SITE_COUNT; n++) {
+        const uint32_t i = reverse ? (ZVP_OPENGATE_SITE_COUNT - 1u - n) : n;
         const zvp_opengate_site_t *s = &k_opengate_sites[i];
+        if (s->group == ZVP_OPENGATE_GRP_RT24P && !rt_value_known(s, prev_snap[i])) {
+            continue; /* belum diisi firmware: nanti terisi dari tabel statis */
+        }
         const uint8_t *want = opengate_want_bytes(s, mode);
         bool changed = false;
         if (write_and_verify_site(ctx, s, want, &changed) != 0) {
             bool rollback_ok = true;
-            for (int32_t r = (int32_t)i; r >= 0; r--) {
+            for (int32_t k = (int32_t)n; k >= 0; k--) {
+                const uint32_t r = reverse ? (ZVP_OPENGATE_SITE_COUNT - 1u - (uint32_t)k) : (uint32_t)k;
                 const zvp_opengate_site_t *rs = &k_opengate_sites[r];
                 if (write_and_verify_site(ctx, rs, prev_snap[r], NULL) != 0) {
                     rollback_ok = false;
@@ -335,13 +380,16 @@ int zvp_opengate_set_mode(zvp_opengate_ctx_t *ctx, zvp_opengate_mode_t mode)
     ctx->last_written = written;
     ctx->apply_count++;
 
-    if (mode == ZVP_OPENGATE_MODE_BINNING_24P) {
+    if (mode == ZVP_OPENGATE_MODE_OG32_24P) {
+        snprintf(ctx->status_msg, sizeof(ctx->status_msg), "Open Gate 3:2 24p ON (%u sites, rt=%u/%u)",
+                 (unsigned)written, (unsigned)ctx->rt_seen[0], (unsigned)ctx->rt_seen[1]);
+    } else if (mode == ZVP_OPENGATE_MODE_BINNING_24P) {
         snprintf(ctx->status_msg, sizeof(ctx->status_msg),
-                 ZVP_TR("合并采样 24p (3:2 3x3) 已启用 (改写 %u 位点)", "Binning 24p 3:2 ON (%u sites)", "Bật gộp 3x3 24p (%u vị trí)", "ビニング 24p (3:2 3x3) 有効 (%u箇所)", "เปิด Binning 24p 3:2 (%u จุด)"),
+                 ZVP_TR("合并采样 24p (16:9 3x3) 已启用 (改写 %u 位点)", "Binning 24p 16:9 ON (%u sites)", "Bật gộp 3x3 24p (%u vị trí)", "ビニング 24p (16:9 3x3) 有効 (%u箇所)", "เปิด Binning 24p 16:9 (%u จุด)"),
                  (unsigned)written);
     } else if (mode == ZVP_OPENGATE_MODE_BINNING_30P) {
         snprintf(ctx->status_msg, sizeof(ctx->status_msg),
-                 ZVP_TR("合并采样 25/30p (3:2 3x3) 已启用 (改写 %u 位点)", "Binning 25/30p 3:2 ON (%u sites)", "Bật gộp 3x3 25/30p (%u vị trí)", "ビニング 25/30p (3:2 3x3) 有効 (%u箇所)", "เปิด Binning 25/30p 3:2 (%u จุด)"),
+                 ZVP_TR("合并采样 25/30p (16:9 3x3) 已启用 (改写 %u 位点)", "Binning 25/30p 16:9 ON (%u sites)", "Bật gộp 3x3 25/30p (%u vị trí)", "ビニング 25/30p (16:9 3x3) 有効 (%u箇所)", "เปิด Binning 25/30p 16:9 (%u จุด)"),
                  (unsigned)written);
     } else {
         snprintf(ctx->status_msg, sizeof(ctx->status_msg),

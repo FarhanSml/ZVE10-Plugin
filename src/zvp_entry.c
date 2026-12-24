@@ -783,6 +783,11 @@ void zvp_runtime_save_prefs(void)
 #if ZVP_FEAT_HIRES
     cfg.hires_mode = (uint8_t)g_rt.hires.mode;
     cfg.opengate_mode = (uint8_t)g_rt.opengate.mode;
+    if (g_rt.opengate.mode == ZVP_OPENGATE_MODE_OG32_24P) {
+        /* Open gate eksperimen tidak pernah disimpan: boot berikutnya selalu stock */
+        cfg.hires_mode = (uint8_t)ZVP_HIRES_MODE_OFF;
+        cfg.opengate_mode = (uint8_t)ZVP_OPENGATE_MODE_OFF;
+    }
 #endif
 #if ZVP_FEAT_SAFETY_SHUTTER
     cfg.safety_preset = (uint8_t)g_rt.safety.preset;
